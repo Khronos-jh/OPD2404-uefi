@@ -46,6 +46,8 @@
 #include <Library/UefiDriverEntryPoint.h>
 #include <Library/UefiLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
 #include <Library/DebugLib.h>
@@ -834,6 +836,153 @@ RtbMatCheck (
   FlushLogToFile ();
 }
 
+
+// ===================== TEMP PROBE (Khronos-jh debug build) =====================
+// 目的：开机用整屏纯色给出 SFS/FAT 状态的可视信号，并把调试环写到 ESP 文件。
+//   t=0..12s  RED       = 初始（若 12s 后仍红 = 0 个 SimpleFileSystem 句柄）
+//   t=12s 起  GREEN(15s) -> 最终色
+//   t=27s 起  BLUE=有SFS且能读 BOOTAA64 且能写文件；YELLOW=有SFS但读/写失败
+// 同时尝试写 \caihong-probe.txt 与 \caihong-ring.bin（0xA7605000 原始 32KB）。
+STATIC
+VOID
+ProbeFill (
+  IN EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop,
+  IN UINT8                          R,
+  IN UINT8                          G,
+  IN UINT8                          B
+  )
+{
+  EFI_GRAPHICS_OUTPUT_BLT_PIXEL  Px;
+  Px.Blue     = B;
+  Px.Green    = G;
+  Px.Red      = R;
+  Px.Reserved = 0;
+  (VOID)Gop->Blt (
+          Gop,
+          &Px,
+          EfiBltVideoFill,
+          0,
+          0,
+          0,
+          0,
+          Gop->Mode->Info->HorizontalResolution,
+          Gop->Mode->Info->VerticalResolution,
+          0
+          );
+}
+
+STATIC
+VOID
+ProbeRun (
+  VOID
+  )
+{
+  EFI_STATUS                     Status;
+  EFI_HANDLE                    *Handles = NULL;
+  UINTN                          HandleCount = 0;
+  UINTN                          i;
+  UINTN                          UAny = 0;
+  UINTN                          UOpen = 0;
+  UINTN                          UWrite = 0;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
+  BOOLEAN                        AnySfs = FALSE;
+  BOOLEAN                        OpenOk = FALSE;
+  BOOLEAN                        WriteOk = FALSE;
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiSimpleFileSystemProtocolGuid,
+                  NULL,
+                  &HandleCount,
+                  &Handles
+                  );
+  if (!EFI_ERROR (Status) && (Handles != NULL) && (HandleCount > 0)) {
+    AnySfs = TRUE;
+  } else {
+    HandleCount = 0;
+  }
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
+    /* got GOP */
+  } else {
+    Gop = NULL;
+  }
+
+  if (Gop != NULL) {
+    ProbeFill (Gop, 255, 0, 0);
+  }
+  gBS->Stall (12000000);
+
+  for (i = 0; i < HandleCount; i++) {
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
+    EFI_FILE_PROTOCOL                *Root;
+    EFI_FILE_PROTOCOL                *File;
+    CHAR8                             Msg[160];
+    UINTN                             Len;
+    UINTN                             Wr;
+
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs))) {
+      continue;
+    }
+    if (EFI_ERROR (Fs->OpenVolume (Fs, &Root))) {
+      continue;
+    }
+
+    if (!EFI_ERROR (Root->Open (Root, &File, L"\\EFI\\BOOT\\BOOTAA64.EFI", EFI_FILE_MODE_READ, 0))) {
+      OpenOk = TRUE;
+      File->Close (File);
+    }
+
+    if (!EFI_ERROR (Root->Open (Root, &File, L"\\caihong-probe.txt",
+                                EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+      UAny   = AnySfs ? 1 : 0;
+      UOpen  = OpenOk ? 1 : 0;
+      UWrite = 0;
+      Len    = AsciiSPrint (Msg, sizeof (Msg), "PROBE anySfs=%u handles=%u openOk=%u idx=%u\n", UAny, HandleCount, UOpen, i);
+      Wr     = Len;
+      if (!EFI_ERROR (File->Write (File, &Wr, Msg))) {
+        WriteOk = TRUE;
+      }
+      File->Close (File);
+    }
+
+    {
+      volatile UINT32  *Hdr = (volatile UINT32 *)(UINTN)0xA7605000ULL;
+      if (Hdr[0] == 0x43484C42U) {
+        if (!EFI_ERROR (Root->Open (Root, &File, L"\\caihong-ring.bin",
+                                    EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
+          UINTN  RingLen = 0x8000;
+          VOID   *RingBuf = AllocateCopyPool (RingLen, (VOID *)(UINTN)0xA7605000ULL);
+          if (RingBuf != NULL) {
+            Wr = RingLen;
+            (VOID)File->Write (File, &Wr, RingBuf);
+            FreePool (RingBuf);
+          }
+          File->Close (File);
+        }
+      }
+    }
+
+    Root->Close (Root);
+  }
+
+  if (Gop != NULL) {
+    if (!AnySfs) {
+      ProbeFill (Gop, 255, 0, 0);
+    } else if (OpenOk && WriteOk) {
+      ProbeFill (Gop, 0, 0, 255);
+    } else {
+      ProbeFill (Gop, 255, 255, 0);
+    }
+  }
+  gBS->Stall (15000000);
+
+  if (Handles != NULL) {
+    gBS->FreePool (Handles);
+  }
+}
+// =================== END TEMP PROBE ===================
+
 EFI_STATUS
 EFIAPI
 CaiHongDiagEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
@@ -851,6 +1000,9 @@ CaiHongDiagEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
 
   (VOID)ImageHandle;
   (VOID)SystemTable;
+
+  ProbeRun ();
+
 
   DEBUG_CODE_BEGIN();
   DEBUG((DEBUG_INFO, "CaiHongDiag %a entry\n", DIAG_VERSION));

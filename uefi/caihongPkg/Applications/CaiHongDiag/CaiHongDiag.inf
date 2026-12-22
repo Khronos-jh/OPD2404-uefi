@@ -39,6 +39,8 @@
   BaseLib
   BaseMemoryLib
   DebugLib
+  MemoryAllocationLib
+  PrintLib
   MemoryMapLib
   ConfigurationMapLib
   HobLib
