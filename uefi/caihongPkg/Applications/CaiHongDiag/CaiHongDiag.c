@@ -1173,6 +1173,17 @@ ProbeUfsVerdict (
   Line (Tmp);
 
   Line (L" EXPECT: GDSC ON, AHB RUN/SWCTL/EN, HCS READY, HCE ENABLED\n");
+
+  Tmp[0] = L'\0';
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), L" CHUFS stage=");
+  FmtHex32 (Hex, Rd32 (0xA7607004ULL));
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), Hex);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), L" status=0x");
+  FmtHex32 (Hex, Rd32 (0xA7607000ULL));
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), Hex + 2);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), L"\n");
+  Line (Tmp);
+
   gBS->Stall (15000000);
 }
 

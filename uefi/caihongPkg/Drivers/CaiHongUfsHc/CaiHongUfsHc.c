@@ -887,6 +887,17 @@ ChUfsGhWdtPing (
   DEBUG ((DEBUG_ERROR, "CaiHongUfsHc: GH_WDT_PING ret=0x%lx\n", X0));
 }
 
+#define KH_CHUFS_STATUS_ADDR  0xA7607000ULL
+#define KH_CHUFS_STAGE_ADDR   0xA7607004ULL
+
+STATIC VOID
+ChStage (
+  IN UINT32 Stage
+  )
+{
+  *(volatile UINT32 *)(UINTN)KH_CHUFS_STAGE_ADDR = Stage;
+}
+
 STATIC EFI_STATUS
 ChUfsStart (
   OUT EFI_HANDLE *UfsControllerHandle
@@ -896,11 +907,13 @@ ChUfsStart (
   UINT32 Gdsc, Ahb, Hce, Hcs;
   EFI_HANDLE Handle = NULL;
 
+  ChStage(1);
   if (UfsControllerHandle == NULL) {
     return EFI_INVALID_PARAMETER;
   }
 
   // 1. UFS GDSC must be on (ABL left it on); unhide the AHB clock if HW_CTL halted.
+  ChStage(2);
   Gdsc = MmioRead32 ((UINTN)CH_GCC_UFS_GDSC);
   if ((Gdsc & BIT31) == 0) {
     return EFI_NOT_READY;
@@ -926,6 +939,7 @@ ChUfsStart (
     DEBUG ((DEBUG_WARN, "CaiHongUfsHc: AHB after force = 0x%x\n", Ahb));
   }
 
+  ChStage(3);
   // 2. Controller must be enabled and ready (ABL left it so).
   Hce = MmioRead32 ((UINTN)(CH_UFS_MMIO_BASE + CH_HC_HCE));
   Hcs = MmioRead32 ((UINTN)(CH_UFS_MMIO_BASE + CH_HC_HCS));
@@ -933,11 +947,13 @@ ChUfsStart (
     return EFI_NOT_READY;
   }
 
+  ChStage(4);
   // 3. apps_smmu bypass for UFS SID 0x60 (identity DMA addressing).
   Status = ChUfsSetupSmmuBypass ();
   if (EFI_ERROR (Status)) {
     return Status;
   }
+  ChStage(5);
   mChUfsInitialized = TRUE;
 
   // iter3.46: allocate the driver-persistent one-shot UPIU buffer now (below 4GB, never freed),
@@ -950,6 +966,7 @@ ChUfsStart (
     }
   }
 
+  ChStage(6);
   // 4. Quiesce before any OS runs.
   Status = gBS->CreateEvent (
                   EVT_SIGNAL_EXIT_BOOT_SERVICES,
@@ -963,6 +980,7 @@ ChUfsStart (
     return Status;
   }
 
+  ChStage(7);
   // 5. Wake the UFS device from ABL's PowerDown (0x33) to Active (0x11).
   Status = ChUfsWakeFromPowerDown ();
   if (EFI_ERROR (Status)) {
@@ -970,6 +988,7 @@ ChUfsStart (
     return Status;
   }
 
+  ChStage(8);
   // 6. Publish HC + platform protocols + controller device path, then connect
   //    (UfsPassThruDxe binds via gEdkiiUfsHostControllerProtocolGuid).
   Status = gBS->InstallMultipleProtocolInterfaces (
@@ -991,12 +1010,14 @@ ChUfsStart (
   // 正确语义：NOT_FOUND = 正常时序，控制器保持在线（唤醒链已活体走通：
   // GDSC/AHB/HCE/HCS/SMMU bypass/NOP/查询/SSU/复核全过），绑定由
   // CoreAllDriversConnected 与 Bds ConnectAll 完成（上游平台同模式）。
+  ChStage(9);
   Status = gBS->ConnectController (Handle, NULL, NULL, TRUE);
   if (EFI_ERROR (Status) && (Status != EFI_NOT_FOUND)) {
     ChUfsQuiesceHardware ();
     return Status;
   }
 
+  ChStage(10);
   *UfsControllerHandle = Handle;
   return EFI_SUCCESS;
 }
@@ -1013,6 +1034,7 @@ CaiHongUfsHcEntry (
   (VOID)ImageHandle; (VOID)SystemTable;
 
   Status = ChUfsStart (&ControllerHandle);
+  *(volatile UINT32 *)(UINTN)KH_CHUFS_STATUS_ADDR = (UINT32)(UINTN)Status;
   DEBUG ((DEBUG_ERROR, "CaiHongUfsHc: start %r (handle 0x%p)\n", Status, ControllerHandle));
   return EFI_SUCCESS;
 }
