@@ -900,7 +900,7 @@ ProbeDumpRaw (
     }
     Dp = DevicePathFromHandle (Handles[i]);
     while ((Dp != NULL) && !IsDevicePathEnd (Dp)) {
-      if ((DevicePathType (Dp) == MEDIA_DEVICE_PATH) && (DevicePathSubType (Dp) == MEDIA_HARDDISK_DP)) {
+      if ((DevicePathType (Dp) == MEDIA_DEVICE_PATH) && (DevicePathSubType (Dp) == MEDIA_HARDDRIVE_DP)) {
         HARDDRIVE_DEVICE_PATH  *Hd = (HARDDRIVE_DEVICE_PATH *)Dp;
         if ((Hd->PartitionNumber == 16) && (Hd->MBRType == MBR_TYPE_EFI_PARTITION_TABLE_HEADER)) {
           IsTarget = TRUE;
