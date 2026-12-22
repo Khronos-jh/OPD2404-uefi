@@ -883,7 +883,6 @@ ProbeRun (
   UINTN                          i;
   UINTN                          UAny = 0;
   UINTN                          UOpen = 0;
-  UINTN                          UWrite = 0;
   EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
   BOOLEAN                        AnySfs = FALSE;
   BOOLEAN                        OpenOk = FALSE;
@@ -937,7 +936,6 @@ ProbeRun (
                                 EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
       UAny   = AnySfs ? 1 : 0;
       UOpen  = OpenOk ? 1 : 0;
-      UWrite = 0;
       Len    = AsciiSPrint (Msg, sizeof (Msg), "PROBE anySfs=%u handles=%u openOk=%u idx=%u\n", UAny, HandleCount, UOpen, i);
       Wr     = Len;
       if (!EFI_ERROR (File->Write (File, &Wr, Msg))) {
