@@ -40,6 +40,7 @@
   BaseMemoryLib
   DebugLib
   MemoryAllocationLib
+  DevicePathLib
   PrintLib
   MemoryMapLib
   ConfigurationMapLib
@@ -49,6 +50,7 @@
   gEfiGraphicsOutputProtocolGuid
   gEfiAcpiTableProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
+  gEfiBlockIoProtocolGuid
 
 [Guids]
   gEfiAcpi20TableGuid

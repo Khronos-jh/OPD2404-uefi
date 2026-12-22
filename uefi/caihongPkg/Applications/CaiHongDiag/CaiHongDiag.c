@@ -50,10 +50,13 @@
 #include <Library/PrintLib.h>
 #include <Library/BaseLib.h>
 #include <Library/BaseMemoryLib.h>
+#include <Library/DevicePathLib.h>
 #include <Library/DebugLib.h>
 #include <Protocol/GraphicsOutput.h>
 #include <Protocol/AcpiTable.h>
 #include <Protocol/SimpleFileSystem.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/DevicePath.h>
 
 //
 // 上游板级库头（Mu-Silicium 树内：SiliciumPkg/Include/Library/MemoryMapLib.h、
@@ -850,6 +853,85 @@ RtbMatCheck (
 //   同时尝试写 \caihong-probe.txt 与 \caihong-ring.bin（0xA7605000 原始 32KB）。
 STATIC BOOLEAN    mProbeDone = FALSE;
 STATIC EFI_EVENT  mProbeNotifyEvent = NULL;
+STATIC EFI_EVENT  mProbeTimerEvent = NULL;
+
+//
+// 把 DEBUG 控制台环（0xA7605000, magic CHLB, 32KB）原样写到 sda16 分区起始处，
+// 不依赖 FAT/SFS：Android 侧 dd if=/dev/block/sda16 bs=4096 count=8 即可取回。
+//
+STATIC
+VOID
+ProbeDumpRaw (
+  VOID
+  )
+{
+  EFI_STATUS           Status;
+  EFI_HANDLE          *Handles = NULL;
+  UINTN                HandleCount = 0;
+  UINTN                i;
+  EFI_PHYSICAL_ADDRESS Phys = 0;
+  VOID                *Buf = NULL;
+  volatile UINT32     *Hdr = (volatile UINT32 *)(UINTN)0xA7605000ULL;
+
+  if (Hdr[0] != 0x43484C42U) {
+    return;
+  }
+
+  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &HandleCount, &Handles);
+  if (EFI_ERROR (Status) || (Handles == NULL)) {
+    return;
+  }
+
+  Status = gBS->AllocatePages (AllocateAnyPages, EfiBootServicesData, EFI_SIZE_TO_PAGES (0x8000), &Phys);
+  if (EFI_ERROR (Status)) {
+    gBS->FreePool (Handles);
+    return;
+  }
+  Buf = (VOID *)(UINTN)Phys;
+  CopyMem (Buf, (VOID *)(UINTN)0xA7605000ULL, 0x8000);
+
+  for (i = 0; i < HandleCount; i++) {
+    EFI_BLOCK_IO_PROTOCOL    *Bio = NULL;
+    EFI_DEVICE_PATH_PROTOCOL *Dp;
+    BOOLEAN                   IsTarget = FALSE;
+
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiBlockIoProtocolGuid, (VOID **)&Bio)) || (Bio == NULL)) {
+      continue;
+    }
+    Dp = DevicePathFromHandle (Handles[i]);
+    while ((Dp != NULL) && !IsDevicePathEnd (Dp)) {
+      if ((DevicePathType (Dp) == MEDIA_DEVICE_PATH) && (DevicePathSubType (Dp) == MEDIA_HARDDISK_DP)) {
+        HARDDRIVE_DEVICE_PATH  *Hd = (HARDDRIVE_DEVICE_PATH *)Dp;
+        if ((Hd->PartitionNumber == 16) && (Hd->MBRType == MBR_TYPE_EFI_PARTITION_TABLE_HEADER)) {
+          IsTarget = TRUE;
+        }
+      }
+      Dp = NextDevicePathNode (Dp);
+    }
+    if (!IsTarget) {
+      continue;
+    }
+    if ((Bio->Media != NULL) && (Bio->Media->BlockSize != 0) && (Bio->Media->BlockSize <= 0x8000)) {
+      (VOID)Bio->WriteBlocks (Bio, Bio->Media->MediaId, 0, 0x8000, Buf);
+    }
+  }
+
+  gBS->FreePages (Phys, EFI_SIZE_TO_PAGES (0x8000));
+  gBS->FreePool (Handles);
+}
+
+STATIC
+VOID
+EFIAPI
+OnProbeTimer (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  (VOID)Event;
+  (VOID)Context;
+  ProbeDumpRaw ();
+}
 
 STATIC
 VOID
@@ -1000,6 +1082,7 @@ OnProbeNotify (
     return;
   }
   mProbeDone = TRUE;
+  ProbeDumpRaw ();
   ProbeRun ();
 }
 
@@ -1050,6 +1133,15 @@ ProbeInit (
                 mProbeNotifyEvent,
                 (VOID **)&Handles
                 );
+  }
+
+  //
+  // 3s 周期把 DEBUG 环落到 sda16 裸分区：即使 SFS/FAT 没起来，也能从
+  // Android 侧读到 UFS/PartitionDxe/FatDxe/BDS 的完整调试日志。
+  //
+  Status = gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, OnProbeTimer, NULL, &mProbeTimerEvent);
+  if (!EFI_ERROR (Status)) {
+    (VOID)gBS->SetTimer (mProbeTimerEvent, TimerPeriodic, 3000000ULL);
   }
 }
 // =================== END TEMP PROBE ===================
