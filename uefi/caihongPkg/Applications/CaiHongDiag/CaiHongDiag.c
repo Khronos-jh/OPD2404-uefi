@@ -854,6 +854,7 @@ RtbMatCheck (
 STATIC BOOLEAN    mProbeDone = FALSE;
 STATIC EFI_EVENT  mProbeNotifyEvent = NULL;
 STATIC EFI_EVENT  mProbeTimerEvent = NULL;
+STATIC BOOLEAN    mConnectAttempted = FALSE;
 
 //
 // 把 DEBUG 控制台环（0xA7605000, magic CHLB, 32KB）原样写到 sda16 分区起始处，
@@ -875,10 +876,6 @@ ProbeDumpRaw (
   VOID                *Buf = NULL;
   volatile UINT32     *Hdr = (volatile UINT32 *)(UINTN)0xA7605000ULL;
 
-  if (Hdr[0] != 0x43484C42U) {
-    return;
-  }
-
   Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &HandleCount, &Handles);
   if (EFI_ERROR (Status) || (Handles == NULL)) {
     return;
@@ -890,7 +887,20 @@ ProbeDumpRaw (
     return;
   }
   Buf = (VOID *)(UINTN)Phys;
-  CopyMem (Buf, (VOID *)(UINTN)0xA7605000ULL, 0x8000);
+  if (Hdr[0] == 0x43484C42U) {
+    CopyMem (Buf, (VOID *)(UINTN)0xA7605000ULL, 0x8000);
+  } else {
+    CHAR8   Marker[128];
+    UINT32 *Out = (UINT32 *)Buf;
+    UINTN   Mlen = AsciiSPrint (Marker, sizeof (Marker),
+                                 "KHPROBE timer fired; no CHLB magic; bio=%d\n", HandleCount);
+    ZeroMem (Buf, 0x8000);
+    Out[0] = 0x43484C42U;
+    Out[1] = 0;
+    Out[2] = (UINT32)Mlen;
+    Out[3] = 0x8000 - 16;
+    CopyMem ((UINT8 *)Buf + 16, Marker, Mlen);
+  }
 
   for (i = 0; i < HandleCount; i++) {
     EFI_BLOCK_IO_PROTOCOL    *Bio = NULL;
@@ -1118,6 +1128,44 @@ OnProbeNotify (
 
 STATIC
 VOID
+ConnectAllControllers (
+  VOID
+  )
+{
+  EFI_STATUS   Status;
+  EFI_HANDLE  *Handles = NULL;
+  UINTN        HandleCount = 0;
+  UINTN        i;
+  UINTN        Connected = 0;
+
+  if (mConnectAttempted) {
+    return;
+  }
+  mConnectAttempted = TRUE;
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiDevicePathProtocolGuid,
+                  NULL,
+                  &HandleCount,
+                  &Handles
+                  );
+  if (EFI_ERROR (Status) || (Handles == NULL)) {
+    return;
+  }
+
+  for (i = 0; i < HandleCount; i++) {
+    if (!EFI_ERROR (gBS->ConnectController (Handles[i], NULL, NULL, TRUE))) {
+      Connected++;
+    }
+  }
+
+  DEBUG ((DEBUG_INFO, "KHPROBE connect handles=%d connected=%d\n", HandleCount, Connected));
+  gBS->FreePool (Handles);
+}
+
+STATIC
+VOID
 ProbeInit (
   VOID
   )
@@ -1130,6 +1178,8 @@ ProbeInit (
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
     ProbeFill (Gop, 255, 255, 0);
     gBS->Stall (3000000);
+    /* 关键：诊断驱动运行在 BDS ConnectAll 之前，这里主动连接所有控制器 */
+    ConnectAllControllers ();
     /* 第二信号：MAGENTA=存在 BlockIo 句柄（存储栈活了），WHITE=一个都没有 */
     {
       EFI_HANDLE  *Bios = NULL;

@@ -51,6 +51,7 @@
   gEfiAcpiTableProtocolGuid
   gEfiSimpleFileSystemProtocolGuid
   gEfiBlockIoProtocolGuid
+  gEfiDevicePathProtocolGuid
 
 [Guids]
   gEfiAcpi20TableGuid
