@@ -1,0 +1,11 @@
+build/
+uefi/Build/
+uefi/.work/
+*.lst
+*.tmp
+*.bak
+__pycache__/
+tools/menu/*.generated
+*.aml
+!uefi/caihongPkg/AcpiTables/*.aml
+!tools/acpi/*.aml

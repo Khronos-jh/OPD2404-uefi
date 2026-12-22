@@ -1,0 +1,73 @@
+##
+#  Copyright (c) 2015 Hewlett-Packard Development Company, L.P.
+#  Copyright (c) 2011-2017, ARM Ltd. All rights reserved.
+#  Copyright (c) 2020, Arm Limited. All rights reserved.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  # BASE_NAME/FILE_GUID 故意不同于上游 SiliciumPkg/Sec：GenFds error 0011
+  # 不允许同 BaseName+FILE_GUID 模块共存（run#33 构建失败实证；上游 Sec
+  # 仍由组件链编译但永不打包，FDF 仅引用本板级 Sec）。
+  BASE_NAME                      = CaiHongSec
+  FILE_GUID                      = 6F1A4B32-9C5E-4D7A-8B3C-2E9D5A1F4C73
+  MODULE_TYPE                    = SEC
+  VERSION_STRING                 = 1.0
+
+[Sources]
+  Sec.c
+
+[Sources.AArch64]
+  AArch64/ArchSec.c
+  AArch64/Exception.S
+  AArch64/Helper.S
+  AArch64/ModuleEntryPoint.S
+
+[Packages]
+  ArmPkg/ArmPkg.dec
+  MdePkg/MdePkg.dec
+  ArmPlatformPkg/ArmPlatformPkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  EmbeddedPkg/EmbeddedPkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+
+[LibraryClasses]
+  ArmLib
+  PrePiLib
+  DebugLib
+  DebugAgentLib
+  BaseMemoryLib
+  PlatformSecLib
+  PrePiHobListPointerLib
+  CacheMaintenanceLib
+  MemoryMapHelperLib
+  MemoryInitPeiLib
+  PlatformPeiLib
+  SerialPortLib
+  PrintLib
+  TimerLib
+  HobLib
+
+[Ppis]
+  gArmMpCoreInfoPpiGuid
+
+[Guids]
+  gArmMpCoreInfoGuid
+  gFdtHobGuid
+
+[Pcd]
+  gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
+
+[FixedPcd]
+  gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase
+  gArmPlatformTokenSpaceGuid.PcdCPUCorePrimaryStackSize
+
+  gArmTokenSpaceGuid.PcdFdBaseAddress
+  gArmTokenSpaceGuid.PcdFdSize
+
+  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemManufacturer
+  gSiliciumPkgTokenSpaceGuid.PcdSmbiosSystemModel
+
+  gEmbeddedTokenSpaceGuid.PcdPrePiCpuIoSize

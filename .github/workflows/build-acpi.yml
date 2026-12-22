@@ -1,0 +1,40 @@
+name: build-acpi
+# Validate + compile the caihong DSDT candidate (derived from the same-SoC Lenovo TB321FU
+# reference) with iasl, and emit the .aml artifact. This is the SAFETY GATE before the DSDT
+# is wired into the booting firmware image (an invalid DSDT can break PE boot).
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'acpi/asl/**'
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build iasl from ACPICA source
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git
+          if command -v iasl; then iasl -v; exit 0; fi
+          git clone --depth 1 https://github.com/acpica/acpica /tmp/acpica
+          make -C /tmp/acpica -j"$(nproc)"
+          sudo make -C /tmp/acpica install
+          iasl -v
+      - name: Compile DSDT candidate
+        run: |
+          cd acpi/asl
+          echo "=== iasl compile all .asl/.dsl candidates ==="
+          fail=0
+          for f in DSDT_caihong_candidate.dsl SSDT_input.asl SSDT_gpu.asl; do
+            [ -f "$f" ] || continue
+            echo "--- $f ---"
+            iasl -p "${f%.*}_out" "$f" || fail=1
+          done
+          ls -l *.aml 2>/dev/null
+          [ $fail -eq 0 ] && echo "ALL ACPI COMPILED OK" || { echo "ACPI COMPILE HAD ERRORS"; exit 1; }
+      - name: Upload compiled DSDT
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsdt-caihong
+          path: acpi/asl/DSDT_caihong.aml

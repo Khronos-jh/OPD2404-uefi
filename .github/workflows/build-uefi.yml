@@ -1,0 +1,99 @@
+name: build-uefi
+
+# 阶段 1C 诊断 UEFI 构建。
+# 触发：仅手动（workflow_dispatch）。骨架稳定后再评估 path 过滤/自动触发。
+# 依赖安装只用 Ubuntu 官方软件源，不换镜像（PROJECT-STATE.md §2.3）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '构建目标：DEBUG（默认，启用帧内日志通道 FrameBufferSerialPortLib）或 RELEASE'
+        required: false
+        default: 'DEBUG'
+
+permissions:
+  contents: read
+
+jobs:
+  uefi-diagnostic:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies (Ubuntu official sources)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential git python3 python3-venv \
+            clang llvm lld uuid-dev nasm \
+            gcc-aarch64-linux-gnu acpica-tools device-tree-compiler \
+            ca-certificates
+
+      - name: Build diagnostic UEFI (Mu-Silicium pinned commit)
+        run: bash uefi/scripts/build.sh "$RUNNER_TEMP/work" "${{ github.event.inputs.target }}"
+
+      - name: Name artifacts with short SHA
+        run: |
+          sha="${GITHUB_SHA::7}"
+          tgt="${{ github.event.inputs.target }}"
+          [ -z "$tgt" ] && tgt="RELEASE"
+          work="$RUNNER_TEMP/work/uefi"
+          # BootShim + mkbootimg v4 包装产物（fastboot boot RAM 零写入启动用）
+          cp "$work/Mu-caihong-0.img" "Mu-caihong-diagnostic-$sha-$tgt.img"
+          sha256sum "Mu-caihong-diagnostic-$sha-$tgt.img" | tee "Mu-caihong-diagnostic-$sha-$tgt.img.sha256"
+          # 原始 FD 留存（引用/刷写评估用；uefi_a/b 分区 5 MiB 约束内）
+          cp "$work/Build/caihongPkg/${tgt}_CLANGPDB/FV/SILICIUM_UEFI.fd" "Mu-caihong-diagnostic-$sha-$tgt.fd"
+          sha256sum "Mu-caihong-diagnostic-$sha-$tgt.fd" | tee "Mu-caihong-diagnostic-$sha-$tgt.fd.sha256"
+
+      - name: Provenance summary (pinned upstream commit + overlay digest)
+        run: |
+          {
+            echo "### Provenance"
+            echo "- Mu-Silicium pinned commit: \`3aa95a72d469234755e2bcf2841ec6c0e83863e9\`"
+            echo "- Mu-Silicium repo: Project-Silicium/Mu-Silicium"
+            echo "- Board overlay digest (sha256):"
+            echo '```'
+            (cd uefi/caihongPkg && find . -type f | sort | xargs sha256sum)
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Warning banner
+        run: |
+          {
+            echo "### ⚠️ Mu-caihong-diagnostic — UNVERIFIED"
+            echo ""
+            echo "- 从未在真机构建/启动/刷写；所有值带证据状态标注（见 uefi/caihongPkg/README.md）。"
+            echo "- 用法：`fastboot boot Mu-caihong-diagnostic-<sha>-<target>.img`（BootShim+mkbootimg v4 包装，RAM 零写入；本机 ABL 只接受 v4 头，raw FD 自动包装会被退回）。"
+            echo "- 禁止刷入任何分区（fastboot flash 属阶段 2，需单独授权，docs/stage1c-uefi-diagnostic-plan.md §4）。"
+            echo "- v1 缺口：面板初始化、USB/XHCI、UFS、串口、触摸等链路依赖厂商二进制驱动，本镜像故意不含。"
+            echo "- 诊断驱动 CaiHongDiag（depex=TRUE，FV 末尾）开机自动运行：GOP/帧缓冲自检、"
+            echo "  内存映射与配置映射表运行时自检、GIC/GICR/ITS、SMMU(apps/kgsl/ubwcp)、PCIe ECAM 枚举、"
+            echo "  TLMM/MDSS/DSI/USB/UFS/SPMI/UART 只读导出；屏幕分页轮播摘要（约 14 秒）。"
+            echo "  完整原始导出：Display_Reserved+0x1C00000（magic CHDD）；摘要：UEFI_Log 区（magic CHLG）。"
+            echo "  v1 无输入通道（USB 主机/串口/触摸均为厂商二进制专属）——设计为自动运行，无需按键。"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload diagnostic FD artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mu-caihong-diagnostic-${{ github.sha }}-${{ github.event.inputs.target }}
+          if-no-files-found: error
+          path: |
+            Mu-caihong-diagnostic-*.img
+            Mu-caihong-diagnostic-*.img.sha256
+            Mu-caihong-diagnostic-*.fd
+            Mu-caihong-diagnostic-*.fd.sha256
+          retention-days: 30
+
+      - name: Upload build log (optional)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Mu-caihong-diagnostic-buildlog-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/work/uefi/Build/BUILDLOG_caihongPkg.txt
+            ${{ runner.temp }}/work/uefi/Build/caihongPkg/*/BUILD_REPORT*
+          retention-days: 30

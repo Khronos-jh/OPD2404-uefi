@@ -1,0 +1,124 @@
+## @file
+#
+#  Copyright (c) 2018, Linaro Limited. All rights reserved.
+#
+#  SPDX-License-Identifier: BSD-2-Clause-Patent
+#
+#  caihong 诊断 UEFI 板级 FDF（阶段 1C 骨架）。
+#  FD 基址/大小由 build_uefi.py 从 Resources/Configs/caihong.toml 注入
+#  （$(FD_BASE)/$(FD_SIZE)/$(FD_BLOCKS)）。
+#
+##
+
+[FD.SILICIUM_UEFI]
+BaseAddress   = $(FD_BASE)|gArmTokenSpaceGuid.PcdFdBaseAddress
+Size          = $(FD_SIZE)|gArmTokenSpaceGuid.PcdFdSize
+ErasePolarity = 1
+BlockSize     = 0x1000
+NumBlocks     = $(FD_BLOCKS)
+
+0x00000000|$(FD_SIZE)
+gArmTokenSpaceGuid.PcdFvBaseAddress|gArmTokenSpaceGuid.PcdFvSize
+FV = FVMAIN_COMPACT
+
+[FV.FvMain]
+FvNameGuid         = 6D5359BA-12C1-4DF2-8434-F3A1D284653F
+BlockSize          = 0x1000
+NumBlocks          = 0        # This FV gets compressed so make it just big enough
+FvAlignment        = 8
+ERASE_POLARITY     = 1
+MEMORY_MAPPED      = TRUE
+STICKY_WRITE       = TRUE
+LOCK_CAP           = TRUE
+LOCK_STATUS        = TRUE
+WRITE_DISABLED_CAP = TRUE
+WRITE_ENABLED_CAP  = TRUE
+WRITE_STATUS       = TRUE
+WRITE_LOCK_CAP     = TRUE
+WRITE_LOCK_STATUS  = TRUE
+READ_DISABLED_CAP  = TRUE
+READ_ENABLED_CAP   = TRUE
+READ_STATUS        = TRUE
+READ_LOCK_CAP      = TRUE
+READ_LOCK_STATUS   = TRUE
+
+  !include Include/APRIORI.inc
+  !include Include/DXE.inc
+  !include Include/RAW.inc
+
+  # RAM Manager —— 迭代 3.10 重纳入（pad2-os 同设备 UEFI 实证 + 优雅降级
+  # 源码验证）：RamManagerLib 板级覆盖为自移植开源 FdtRamManagerLib（BSD，
+  # 源自 conasg/pad2-os，handoff GUID 保持一致供阶段 2 Sec FDT 保存对接）——
+  # GetUsableMemoryRanges 从 ABL 保存的 FDT 发现 RAM（/memory + /memreserve +
+  # no-map /reserved-memory），替代厂商库对无发布方 RAM Partition Protocol
+  # 的消费（iter3.4 排除根源，run#17 AutoGen.c(346) 死循环）。无 Sec handoff
+  # HOB 时（1C 现状）ManageRam 经 GetUsableMemoryRanges→EFI_NOT_FOUND 优雅
+  # 返回（RamManager.c L198-230：cleanup 释放缓冲、无内存图副作用、DXE
+  # 派发继续）——1C 运行行为与排除时一致；阶段 2 Sec 保存 ABL FDT 后自动
+  # 激活。迭代 3.4 的排除注释保留于 evidence §L 历史记录。
+  INF SiliciumPkg/Drivers/RamManagerDxe/RamManagerDxe.inf
+
+  # SmBios
+  INF MdeModulePkg/Universal/SmbiosDxe/SmbiosDxe.inf
+  INF SiliciumPkg/Drivers/SmBiosTableDxe/SmBiosTableDxe.inf
+
+  # ACPI
+  # 静态候选表按 stage1c 方案 §3.4 门控：真机 UEFI dump 取得前不嵌入。
+  # 迭代 3.9 预 staged：AML 骨架（DSDT/MADT/FADT/GTDT/MCFG，CI acpi-check iasl
+  #   编译产物）已就位于 caihongPkg/AcpiTables/ + AcpiTables.inf（内容仍为
+  #   编译验证骨架，非可启动表）；批 1 启用 = 取消注释以下三行 + DSC 组件
+  #   声明 + 内容门控评审（坑表见 cross-repo-audit F3 / stage2-prep §7）。
+  INF MdeModulePkg/Universal/Acpi/AcpiTableDxe/AcpiTableDxe.inf
+  INF MdeModulePkg/Universal/Acpi/AcpiPlatformDxe/AcpiPlatformDxe.inf
+  INF RuleOverride = ACPITABLE caihongPkg/AcpiTables/AcpiTables.inf
+
+  # IORT DT: dropped (iter3.51 P0) - caihong DT has no /soc/iort/UFS node to patch
+  # iter3.64: static IORT.aml (tools/acpi/gen_iort.py) ships via AcpiTables.inf
+  #   instead: SMMUv1/2 node + named \_SB.UFS0 SID 0x60 (Windows DMA remap).
+
+  # Device Tree
+  # 红acted DTB 的策展与嵌入待定（caihong-device-tree-redacted.tar 在库根）；
+  # DtPlatformDxe 已由上游组件链构建，无 DTB  freeform 时为空操作。
+  #INF EmbeddedPkg/Drivers/DtPlatformDxe/DtPlatformDxe.inf
+  #FILE FREEFORM = 25462CDA-221F-47DF-AC1D-259CFAA4E326 {
+  #  SECTION RAW = caihongPkg/FdtBlob/caihong.dtb
+  #  SECTION UI = "DeviceTreeBlob"
+  #}
+
+  !include QcomPkg/Extra.fdf.inc
+
+  # 板级只读诊断驱动（迭代 2）：放 FV 末尾，depex=TRUE 使其在
+  # SimpleFbDxe/控制台之后自动运行（v1 无输入通道，不依赖 Shell/键盘）。
+  INF caihongPkg/Applications/CaiHongDiag/CaiHongDiag.inf
+
+[FV.FVMAIN_COMPACT]
+FvAlignment        = 8
+ERASE_POLARITY     = 1
+MEMORY_MAPPED      = TRUE
+STICKY_WRITE       = TRUE
+LOCK_CAP           = TRUE
+LOCK_STATUS        = TRUE
+WRITE_DISABLED_CAP = TRUE
+WRITE_ENABLED_CAP  = TRUE
+WRITE_STATUS       = TRUE
+WRITE_LOCK_CAP     = TRUE
+WRITE_LOCK_STATUS  = TRUE
+READ_DISABLED_CAP  = TRUE
+READ_ENABLED_CAP   = TRUE
+READ_STATUS        = TRUE
+READ_LOCK_CAP      = TRUE
+READ_LOCK_STATUS   = TRUE
+
+  # 板级 Sec（迭代 3.13 起）：上游 SiliciumPkg Sec + ABL FDT 保存
+  # （x0 捕获，0xD00DFEED 校验，Kernel 保留区 0xA8000000 落地）+ DXE
+  # handoff HOB（GUID 0x639ed802 与 FdtRamManagerLib 对接——RamManagerDxe
+  # 自动激活）。BSD，上游基座 + 自写增量；pad2-os 同设备设计参照。
+  INF caihongPkg/Sec/Sec.inf
+
+  FILE FV_IMAGE = 9E21FD93-9C72-4c15-8C4B-E77F1DB2D792 {
+    SECTION GUIDED EE4E5898-3914-4259-9D6E-DC7BD79403CF PROCESSING_REQUIRED = TRUE {
+      SECTION FV_IMAGE = FVMAIN
+    }
+  }
+
+  !include SiliciumPkg/Common.fdf.inc

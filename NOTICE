@@ -1,0 +1,37 @@
+# NOTICE
+
+caihong-uefi — attribution and upstream boundaries.
+
+## Upstream projects
+
+1. **Tianocore edk2 / edk2-platforms** — BSD-2-Clause-Patent.
+   UEFI core modules (MdePkg, MdeModulePkg, NetworkPkg, ShellPkg, ...) referenced via
+   the Mu build tree.
+2. **Microsoft mu_tiano_platforms** — BSD-2-Clause-Patent.
+3. **Project-Silicium/Mu-Silicium** — BSD-2-Clause-Patent.
+   Board-package skeleton and build orchestration (fixed upstream commit
+   `3aa95a72d469234755e2bcf2841ec6c0e83863e9`); `uefi/scripts/build.sh` clones it and
+   overlays `caihongPkg`.
+4. **UEFI-sheng** (SM8550 Windows-on-ARM UEFI project) — AGPL-3.0-only.
+   `uefi/caihongPkg/Library/PlatformSecLib/PlatformSec.c` contains a ported variant of
+   the SMMU-500 coherency recipe (context-bank selection criteria, CBAR/TCR/SCTLR
+   register constants, stream re-binding sequence) derived from its
+   `Drivers/ShengPcie0Dxe` sources, adapted for the UFS stream (SID 0x0060) on
+   SM8650. Because of this derivation, the repository as a whole is licensed under
+   AGPL-3.0-only.
+5. **Linux kernel** (`drivers/iommu/arm/arm-smmu`, `qcom_iommu.c`) — GPLv2.
+   Used as *reference documentation only* for SMMUv2 register field layouts
+   (S2CR TYPE/CBNDX, CB ACTLR ACPDCOHERENT). No code copied.
+
+## Not included
+
+- No vendor proprietary binaries: no OEM UEFI `Binaries/`, no patched `.efi` files,
+  no Lenovo/other-device firmware dumps or ACPI reference tables.
+- `tools/dtb/caihong.dtb` is extracted from the device's own boot image and shipped
+  for interoperability research only.
+
+## Device identifiers
+
+Serial number, AVB key hashes, MAC addresses and personal user paths present in the
+original private research repository have been redacted before publication
+(`YOUR_DEVICE_SERIAL`, `REDACTED-AVBKEYSHA256`, `C:\Users\YOU`).
