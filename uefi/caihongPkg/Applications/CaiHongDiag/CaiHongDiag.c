@@ -1129,6 +1129,55 @@ OnProbeNotify (
 
 STATIC
 VOID
+ProbeUfsVerdict (
+  VOID
+  )
+{
+  UINT32  Gdsc = Rd32 (0x00177004ULL);
+  UINT32  Ahb  = Rd32 (0x00177024ULL);
+  UINT32  Hcs  = Rd32 (0x01D84000ULL + 0x30);
+  UINT32  Hce  = Rd32 (0x01D84000ULL + 0x34);
+  CHAR16  Hex[16];
+  CHAR16  Tmp[160];
+
+  Banner("KHPROBE UFS PRECOND");
+
+  Tmp[0] = L'\0';
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), L" GDSC=");
+  FmtHex32 (Hex, Gdsc);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), Hex);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), (Gdsc & BIT31) ? L" ON\n" : L" OFF\n");
+  Line (Tmp);
+
+  Tmp[0] = L'\0';
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), L" AHB=");
+  FmtHex32 (Hex, Ahb);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), Hex);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), (Ahb & BIT31) ? L" HALT" : L" RUN");
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), (Ahb & BIT1) ? L" HWCTL" : L" SWCTL");
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), (Ahb & BIT0) ? L" EN\n" : L" DIS\n");
+  Line (Tmp);
+
+  Tmp[0] = L'\0';
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), L" HCS=");
+  FmtHex32 (Hex, Hcs);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), Hex);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), (Hcs & BIT0) ? L" READY\n" : L" NOTRDY\n");
+  Line (Tmp);
+
+  Tmp[0] = L'\0';
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), L" HCE=");
+  FmtHex32 (Hex, Hce);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), Hex);
+  StrCatS (Tmp, sizeof (Tmp) / sizeof (Tmp[0]), (Hce & BIT0) ? L" ENABLED\n" : L" DISABLED\n");
+  Line (Tmp);
+
+  Line (L" EXPECT: GDSC ON, AHB RUN/SWCTL/EN, HCS READY, HCE ENABLED\n");
+  gBS->Stall (15000000);
+}
+
+STATIC
+VOID
 ConnectAllControllers (
   VOID
   )
@@ -1195,6 +1244,7 @@ ProbeInit (
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
     ProbeFill (Gop, 255, 255, 0);
     gBS->Stall (3000000);
+    ProbeUfsVerdict ();
     /* 第三信号：CYAN=UFS 主机控制器协议已发布；RED=未发布 */
     {
       VOID *UfsHc = NULL;
