@@ -56,6 +56,7 @@
 #include <Protocol/AcpiTable.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/BlockIo.h>
+#include <Protocol/UfsHostController.h>
 #include <Protocol/DevicePath.h>
 
 //
@@ -1143,6 +1144,22 @@ ConnectAllControllers (
   }
   mConnectAttempted = TRUE;
 
+  /* 优先连接 UFS 主机控制器句柄，避免全量连接遗漏绑定链 */
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEdkiiUfsHostControllerProtocolGuid,
+                  NULL,
+                  &HandleCount,
+                  &Handles
+                  );
+  if (!EFI_ERROR (Status) && (Handles != NULL)) {
+    for (i = 0; i < HandleCount; i++) {
+      (VOID)gBS->ConnectController (Handles[i], NULL, NULL, TRUE);
+    }
+    gBS->FreePool (Handles);
+    Handles = NULL;
+  }
+
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
                   &gEfiDevicePathProtocolGuid,
@@ -1178,6 +1195,16 @@ ProbeInit (
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
     ProbeFill (Gop, 255, 255, 0);
     gBS->Stall (3000000);
+    /* 第三信号：CYAN=UFS 主机控制器协议已发布；RED=未发布 */
+    {
+      VOID *UfsHc = NULL;
+      if (!EFI_ERROR (gBS->LocateProtocol (&gEdkiiUfsHostControllerProtocolGuid, NULL, &UfsHc))) {
+        ProbeFill (Gop, 0, 255, 255);
+      } else {
+        ProbeFill (Gop, 255, 0, 0);
+      }
+      gBS->Stall (4000000);
+    }
     /* 关键：诊断驱动运行在 BDS ConnectAll 之前，这里主动连接所有控制器 */
     ConnectAllControllers ();
     /* 第二信号：MAGENTA=存在 BlockIo 句柄（存储栈活了），WHITE=一个都没有 */
