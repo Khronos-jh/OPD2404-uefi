@@ -869,6 +869,8 @@ ProbeDumpRaw (
   EFI_HANDLE          *Handles = NULL;
   UINTN                HandleCount = 0;
   UINTN                i;
+  UINTN                BioCount = 0;
+  UINTN                DumpOk = 0;
   EFI_PHYSICAL_ADDRESS Phys = 0;
   VOID                *Buf = NULL;
   volatile UINT32     *Hdr = (volatile UINT32 *)(UINTN)0xA7605000ULL;
@@ -893,31 +895,59 @@ ProbeDumpRaw (
   for (i = 0; i < HandleCount; i++) {
     EFI_BLOCK_IO_PROTOCOL    *Bio = NULL;
     EFI_DEVICE_PATH_PROTOCOL *Dp;
-    BOOLEAN                   IsTarget = FALSE;
+    BOOLEAN                   IsWholeDisk = FALSE;
+    BOOLEAN                   IsPart16 = FALSE;
+    UINT64                    Lba = 0;
 
-    if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiBlockIoProtocolGuid, (VOID **)&Bio)) || (Bio == NULL)) {
+    if (EFI_ERROR (gBS->HandleProtocol (Handles[i], &gEfiBlockIoProtocolGuid, (VOID **)&Bio)) || (Bio == NULL) || (Bio->Media == NULL)) {
       continue;
     }
+    if (!Bio->Media->MediaPresent || (Bio->Media->BlockSize == 0) || (Bio->Media->BlockSize > 0x8000)) {
+      continue;
+    }
+    BioCount++;
+
+    /* whole UFS LUN block device: write into raw sda16 area (start LBA 83940352 in 4K units) */
+    if (Bio->Media->LastBlock >= 100000000ULL) {
+      if (Bio->Media->BlockSize == 4096) {
+        Lba = 83940352ULL;
+        IsWholeDisk = TRUE;
+      } else if (Bio->Media->BlockSize == 512) {
+        Lba = 83940352ULL * 8;
+        IsWholeDisk = TRUE;
+      }
+    }
+
+    /* partition 16 handle (if PartitionDxe produced children) */
     Dp = DevicePathFromHandle (Handles[i]);
     while ((Dp != NULL) && !IsDevicePathEnd (Dp)) {
       if ((DevicePathType (Dp) == MEDIA_DEVICE_PATH) && (DevicePathSubType (Dp) == MEDIA_HARDDRIVE_DP)) {
         HARDDRIVE_DEVICE_PATH  *Hd = (HARDDRIVE_DEVICE_PATH *)Dp;
-        if ((Hd->PartitionNumber == 16) && (Hd->MBRType == MBR_TYPE_EFI_PARTITION_TABLE_HEADER)) {
-          IsTarget = TRUE;
+        if (Hd->PartitionNumber == 16) {
+          IsPart16 = TRUE;
         }
       }
       Dp = NextDevicePathNode (Dp);
     }
-    if (!IsTarget) {
+
+    if (IsPart16) {
+      Lba = 0;
+    } else if (!IsWholeDisk) {
       continue;
     }
-    if ((Bio->Media != NULL) && (Bio->Media->BlockSize != 0) && (Bio->Media->BlockSize <= 0x8000)) {
-      (VOID)Bio->WriteBlocks (Bio, Bio->Media->MediaId, 0, 0x8000, Buf);
+
+    Status = Bio->WriteBlocks (Bio, Bio->Media->MediaId, Lba, 0x8000, Buf);
+    if (!EFI_ERROR (Status)) {
+      DumpOk++;
     }
   }
 
   gBS->FreePages (Phys, EFI_SIZE_TO_PAGES (0x8000));
   gBS->FreePool (Handles);
+
+  if (DumpOk > 0) {
+    DEBUG ((DEBUG_INFO, "KHPROBE rawdump ok=%d bio=%d\n", DumpOk, BioCount));
+  }
 }
 
 STATIC
@@ -1100,6 +1130,23 @@ ProbeInit (
   if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
     ProbeFill (Gop, 255, 255, 0);
     gBS->Stall (3000000);
+    /* 第二信号：MAGENTA=存在 BlockIo 句柄（存储栈活了），WHITE=一个都没有 */
+    {
+      EFI_HANDLE  *Bios = NULL;
+      UINTN        BioN = 0;
+      if (!EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiBlockIoProtocolGuid, NULL, &BioN, &Bios)) && (Bios != NULL)) {
+        gBS->FreePool (Bios);
+      } else {
+        BioN = 0;
+      }
+      DEBUG ((DEBUG_INFO, "KHPROBE init bio=%d\n", BioN));
+      if (BioN > 0) {
+        ProbeFill (Gop, 255, 0, 255);
+      } else {
+        ProbeFill (Gop, 255, 255, 255);
+      }
+      gBS->Stall (5000000);
+    }
     ProbeFill (Gop, 0, 0, 0);
   }
 
