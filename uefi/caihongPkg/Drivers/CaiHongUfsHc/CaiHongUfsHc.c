@@ -907,19 +907,23 @@ ChUfsStart (
   }
   Ahb = MmioRead32 ((UINTN)CH_GCC_UFS_AHB_CBCR);
   mChUfsSavedAhb = Ahb;
-  if ((Ahb & BIT31) != 0 && (Ahb & BIT1) != 0) {
-    MmioWrite32 ((UINTN)CH_GCC_UFS_AHB_CBCR, (Ahb & ~BIT1) | BIT0);
+  if ((Ahb & BIT31) != 0) {
+    //
+    // KHPROBE: on OPD2404 the 100us poll was too short and HWCTL kept the
+    // AHB clock halted. Force SW control + enable and clear the halt bit,
+    // then wait up to 1s. Do not abort merely because the status bit sticks:
+    // HCS/HCE prove the controller MMIO is live.
+    //
+    MmioWrite32 ((UINTN)CH_GCC_UFS_AHB_CBCR, (Ahb & ~(BIT31 | BIT1)) | BIT0);
     mChUfsAhbModified = TRUE;
-    for (UINTN T = 0; T < 100; ++T) {
+    for (UINTN T = 0; T < 1000; ++T) {
+      gBS->Stall (1000);
       Ahb = MmioRead32 ((UINTN)CH_GCC_UFS_AHB_CBCR);
       if ((Ahb & BIT31) == 0) {
         break;
       }
-      gBS->Stall (10);
     }
-  }
-  if ((Ahb & BIT31) != 0) {
-    return EFI_NOT_READY;
+    DEBUG ((DEBUG_WARN, "CaiHongUfsHc: AHB after force = 0x%x\n", Ahb));
   }
 
   // 2. Controller must be enabled and ready (ABL left it so).
