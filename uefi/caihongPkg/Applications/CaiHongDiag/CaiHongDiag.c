@@ -838,11 +838,19 @@ RtbMatCheck (
 
 
 // ===================== TEMP PROBE (Khronos-jh debug build) =====================
-// 目的：开机用整屏纯色给出 SFS/FAT 状态的可视信号，并把调试环写到 ESP 文件。
-//   t=0..12s  RED       = 初始（若 12s 后仍红 = 0 个 SimpleFileSystem 句柄）
-//   t=12s 起  GREEN(15s) -> 最终色
-//   t=27s 起  BLUE=有SFS且能读 BOOTAA64 且能写文件；YELLOW=有SFS但读/写失败
-// 同时尝试写 \caihong-probe.txt 与 \caihong-ring.bin（0xA7605000 原始 32KB）。
+// 目的：在 SimpleFileSystem 协议真正出现的那一刻留下可视信号 + 落盘证据。
+//   启动时（CaiHongDiag 入口）YELLOW 3s = 探针驱动已运行；
+//   若此刻已有 SFS 句柄则立即 ProbeRun；否则 RegisterProtocolNotify 等 SFS 出现。
+//   SFS 出现（BDS ConnectAll/FatDxe 绑定后）时回调 ProbeRun：
+//     GREEN 5s -> 探测 -> 最终色 15s：
+//       BLUE   = 有 SFS，且能读 \EFI\BOOT\BOOTAA64.EFI，且能写 \caihong-probe.txt
+//       CYAN   = 有 SFS，能读 BOOTAA64，但写文件失败
+//       YELLOW = 有 SFS，但读/写失败
+//       RED    = 无 SFS（回调不应出现此色）
+//   同时尝试写 \caihong-probe.txt 与 \caihong-ring.bin（0xA7605000 原始 32KB）。
+STATIC BOOLEAN    mProbeDone = FALSE;
+STATIC EFI_EVENT  mProbeNotifyEvent = NULL;
+
 STATIC
 VOID
 ProbeFill (
@@ -888,6 +896,13 @@ ProbeRun (
   BOOLEAN                        OpenOk = FALSE;
   BOOLEAN                        WriteOk = FALSE;
 
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
+    ProbeFill (Gop, 0, 255, 0);
+    gBS->Stall (5000000);
+  } else {
+    Gop = NULL;
+  }
+
   Status = gBS->LocateHandleBuffer (
                   ByProtocol,
                   &gEfiSimpleFileSystemProtocolGuid,
@@ -900,17 +915,6 @@ ProbeRun (
   } else {
     HandleCount = 0;
   }
-
-  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
-    /* got GOP */
-  } else {
-    Gop = NULL;
-  }
-
-  if (Gop != NULL) {
-    ProbeFill (Gop, 255, 0, 0);
-  }
-  gBS->Stall (12000000);
 
   for (i = 0; i < HandleCount; i++) {
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *Fs;
@@ -969,6 +973,8 @@ ProbeRun (
       ProbeFill (Gop, 255, 0, 0);
     } else if (OpenOk && WriteOk) {
       ProbeFill (Gop, 0, 0, 255);
+    } else if (OpenOk) {
+      ProbeFill (Gop, 0, 255, 255);
     } else {
       ProbeFill (Gop, 255, 255, 0);
     }
@@ -977,6 +983,73 @@ ProbeRun (
 
   if (Handles != NULL) {
     gBS->FreePool (Handles);
+  }
+}
+
+STATIC
+VOID
+EFIAPI
+OnProbeNotify (
+  IN EFI_EVENT  Event,
+  IN VOID       *Context
+  )
+{
+  (VOID)Event;
+  (VOID)Context;
+  if (mProbeDone) {
+    return;
+  }
+  mProbeDone = TRUE;
+  ProbeRun ();
+}
+
+STATIC
+VOID
+ProbeInit (
+  VOID
+  )
+{
+  EFI_STATUS                     Status;
+  EFI_HANDLE                    *Handles = NULL;
+  UINTN                          HandleCount = 0;
+  EFI_GRAPHICS_OUTPUT_PROTOCOL  *Gop = NULL;
+
+  if (!EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&Gop))) {
+    ProbeFill (Gop, 255, 255, 0);
+    gBS->Stall (3000000);
+    ProbeFill (Gop, 0, 0, 0);
+  }
+
+  Status = gBS->LocateHandleBuffer (
+                  ByProtocol,
+                  &gEfiSimpleFileSystemProtocolGuid,
+                  NULL,
+                  &HandleCount,
+                  &Handles
+                  );
+  if (!EFI_ERROR (Status) && (Handles != NULL) && (HandleCount > 0)) {
+    gBS->FreePool (Handles);
+    mProbeDone = TRUE;
+    ProbeRun ();
+    return;
+  }
+  if (Handles != NULL) {
+    gBS->FreePool (Handles);
+  }
+
+  Status = gBS->CreateEvent (
+                  EVT_NOTIFY_SIGNAL,
+                  TPL_CALLBACK,
+                  OnProbeNotify,
+                  NULL,
+                  &mProbeNotifyEvent
+                  );
+  if (!EFI_ERROR (Status)) {
+    (VOID)gBS->RegisterProtocolNotify (
+                &gEfiSimpleFileSystemProtocolGuid,
+                mProbeNotifyEvent,
+                (VOID **)&Handles
+                );
   }
 }
 // =================== END TEMP PROBE ===================
@@ -999,7 +1072,7 @@ CaiHongDiagEntry (IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable)
   (VOID)ImageHandle;
   (VOID)SystemTable;
 
-  ProbeRun ();
+  ProbeInit ();
 
 
   DEBUG_CODE_BEGIN();
